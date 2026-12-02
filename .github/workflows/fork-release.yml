@@ -1,0 +1,104 @@
+name: Eta Fork Release
+
+# 出 R8 优化过的 release 包：debug 变体不开混淆与资源裁剪，Compose 与 Kotlin 也拿不到
+# 发布级优化，界面操作明显更卡。
+# 签名用仓库 secret 里的固定 keystore（ETA_KEYSTORE_B64），与历史版本同证书，可直接覆盖安装。
+on:
+  workflow_dispatch:
+    inputs:
+      forkVersion:
+        description: fork 序号（写入 versionName 的 -fork.N）
+        required: false
+        default: "0"
+      ref:
+        description: 要构建的提交 SHA / 分支（留空则构建当前分支）
+        required: false
+        default: ""
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 构建 Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: 配置 JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-provider: basic
+
+      - name: 配置 Android SDK 工具
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+          log-accepted-android-sdk-licenses: false
+
+      - name: 安装 Android SDK 37
+        shell: bash
+        run: sdkmanager --channel=3 "platforms;android-37.0"
+
+      - name: 还原签名密钥
+        shell: bash
+        run: |
+          if [ -z "${{ secrets.ETA_KEYSTORE_B64 }}" ]; then
+            echo "::error::缺少 ETA_KEYSTORE_B64 secret"
+            exit 1
+          fi
+          echo "${{ secrets.ETA_KEYSTORE_B64 }}" | base64 -d > "$RUNNER_TEMP/eta-signing.jks"
+          ls -l "$RUNNER_TEMP/eta-signing.jks"
+
+      - name: 构建 Release APK
+        shell: bash
+        env:
+          ETA_RELEASE_STORE_FILE: ${{ runner.temp }}/eta-signing.jks
+          ETA_RELEASE_STORE_PASSWORD: ${{ secrets.ETA_KEYSTORE_PASSWORD }}
+          ETA_RELEASE_KEY_ALIAS: eta
+          ETA_RELEASE_KEY_PASSWORD: ${{ secrets.ETA_KEY_PASSWORD }}
+        run: >-
+          ./gradlew --no-daemon --no-configuration-cache
+          "-Peta.buildMetadata=${GITHUB_SHA::7}"
+          "-Peta.forkVersion=${{ inputs.forkVersion || '0' }}"
+          :app:assembleRelease
+
+      - name: 整理产物
+        id: apk
+        shell: bash
+        run: |
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/Eta-v*.apk)
+          if [[ ${#apks[@]} -ne 1 ]]; then
+            echo "::error::Release APK 数量异常（${#apks[@]}）"
+            ls -R app/build/outputs || true
+            exit 1
+          fi
+          echo "path=${apks[0]}" >> "$GITHUB_OUTPUT"
+          ls -l "${apks[0]}"
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          path: ${{ steps.apk.outputs.path }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
