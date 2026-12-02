@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
  * 模块 UI 进程的 Application。
  *
  * 在进程启动时注册 [XposedServiceHelper] 监听器，框架会通过 XposedProvider 推送 binder，
- * 随后 UI 即可拿到 [XposedService] 写入 RemotePreferences，跳进程同步到各 hook 进程。
+ * 随后 UI 即可拿到 [XposedService] 写入 RemotePreferences，跸进程同步到各 hook 进程。
  */
 class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
 
