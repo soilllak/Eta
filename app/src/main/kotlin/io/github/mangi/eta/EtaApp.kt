@@ -9,7 +9,11 @@ import io.github.libxposed.service.XposedServiceHelper
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.data.repository.AutoBackupRunner
 import java.util.concurrent.CopyOnWriteArraySet
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * 模块 UI 进程的 Application。
@@ -36,6 +40,8 @@ class EtaApp : Application(), XposedServiceHelper.OnServiceListener {
         }
         container = AppContainer(this).also(AppContainer::initialize)
         XposedServiceHelper.registerListener(this)
+        // 自动备份：到期才真正执行，放在 IO 线程，不阻塞启动。
+        CoroutineScope(Dispatchers.IO).launch { AutoBackupRunner.runIfDue(this@EtaApp) }
     }
 
     override fun onTrimMemory(level: Int) {
