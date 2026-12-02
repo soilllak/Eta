@@ -1,8 +1,7 @@
 name: Eta Fork Build
 
 on:
-  # 日常只出 release 包（Eta Fork Release）。debug 变体不开 R8、Compose 拿不到发布级优化，
-  # 实测帧长尾明显更差，装机验证也用不上；保留手动触发，需要排查时再跑。
+  # 只保留手动触发：这个仓库是上游镜像，日常不需要每次推送都出 debug 包。
   workflow_dispatch:
 
 permissions:
@@ -39,9 +38,10 @@ jobs:
           packages: ""
           log-accepted-android-sdk-licenses: false
 
-      - name: 安装 Android SDK 37
+      # 本项目 compileSdk 需要 37.2（minorApiLevel = 2），只装 37.0 会在配置阶段失败。
+      - name: 安装 Android SDK 37.2
         shell: bash
-        run: sdkmanager --channel=3 "platforms;android-37.0"
+        run: sdkmanager --channel=3 "platform-tools" "platforms;android-37.2"
 
       - name: 构建 Debug APK
         run: >-

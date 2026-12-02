@@ -1,22 +1,20 @@
 name: Eta Fork Release
 
-# 出 R8 优化过的 release 包：debug 变体不开混淆与资源裁剪，Compose 与 Kotlin 也拿不到
-# 发布级优化，界面操作明显更卡。
-# 签名用仓库 secret 里的固定 keystore（ETA_KEYSTORE_B64），与历史版本同证书，可直接覆盖安装。
+# 出 R8 优化过的 release 包。
+#
+# 注意：这里故意去掉了 fork 原本的 `push: branches: [main]` 触发器——
+# 这个仓库是上游镜像，每次推 main 都会去跑一次 release，没配 secrets 就直接失败。
+# 要出包请手动 Run workflow，或改用 tag 触发。
+#
+# 签名靠仓库 secrets（与历史安装包同证书才能覆盖安装）：
+#   ETA_KEYSTORE_B64 / ETA_KEYSTORE_PASSWORD / ETA_KEY_PASSWORD
 on:
   workflow_dispatch:
     inputs:
-      forkVersion:
-        description: fork 序号（写入 versionName 的 -fork.N）
-        required: false
-        default: "0"
       ref:
         description: 要构建的提交 SHA / 分支（留空则构建当前分支）
         required: false
         default: ""
-  push:
-    branches:
-      - main
 
 permissions:
   contents: read
@@ -54,9 +52,9 @@ jobs:
           packages: ""
           log-accepted-android-sdk-licenses: false
 
-      - name: 安装 Android SDK 37
+      - name: 安装 Android SDK 37.2
         shell: bash
-        run: sdkmanager --channel=3 "platforms;android-37.0"
+        run: sdkmanager --channel=3 "platform-tools" "platforms;android-37.2"
 
       - name: 还原签名密钥
         shell: bash
@@ -78,7 +76,6 @@ jobs:
         run: >-
           ./gradlew --no-daemon --no-configuration-cache
           "-Peta.buildMetadata=${GITHUB_SHA::7}"
-          "-Peta.forkVersion=${{ inputs.forkVersion || '0' }}"
           :app:assembleRelease
 
       - name: 整理产物
