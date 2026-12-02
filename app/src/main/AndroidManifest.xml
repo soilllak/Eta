@@ -211,6 +211,17 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".agent.automation.AutoBackupReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="io.github.mangi.eta.action.BACKUP_NOW" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name=".agent.imagegen.EtaFileProvider"
             android:authorities="${applicationId}.fileprovider"
