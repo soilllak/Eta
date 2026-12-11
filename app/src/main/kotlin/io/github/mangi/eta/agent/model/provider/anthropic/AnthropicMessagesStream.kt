@@ -13,6 +13,7 @@ import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.readProviderSse
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
+import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import java.io.InputStream
 import org.json.JSONObject
@@ -65,12 +66,17 @@ internal object AnthropicMessagesStream {
         val toolCallBlocks = blocks.values
             .filter { it.type == "tool_use" && it.name.isNotBlank() }
             .sortedBy { it.index }
-        if (requireThinkingSignature &&
+        // 第三方 Anthropic 兼容中转常会回传 thinking 文本却丢掉 signature。这种回合直接抛错重试
+        // 只会得到一模一样的结果（三次重试后整轮报废），因此改为丢弃无签名的思考块继续执行：
+        // 官方 Anthropic 一定会带签名，不会走到这里。
+        val dropUnsignedThinking = requireThinkingSignature &&
             toolCallBlocks.isNotEmpty() &&
             blocks.values.any { it.type == "thinking" && it.signature.isEmpty() }
-        ) {
-            throw AgentModelFailure.incompleteStream(
-                AppStrings.get(R.string.provider_err_anthropic_missing_signature, "Anthropic SSE 工具回合缺少思考签名"),
+        if (dropUnsignedThinking) {
+            AndroidAgentLogger.warn(
+                "Anthropic stream: drop unsigned thinking blocks=" +
+                    blocks.values.count { it.type == "thinking" } +
+                    " tools=" + toolCallBlocks.size,
             )
         }
 
@@ -81,10 +87,14 @@ internal object AnthropicMessagesStream {
         val orderedBlocks = blocks.values.sortedBy { it.index }.mapNotNull { block ->
             when (block.type) {
                 "text" -> AgentAssistantBlock.Text(text = block.text.toString())
-                "thinking" -> AgentAssistantBlock.Thinking(
-                    thinking = block.thinking.toString(),
-                    signature = block.signature.toString().takeIf { it.isNotEmpty() },
-                )
+                "thinking" -> if (block.signature.isEmpty() && dropUnsignedThinking) {
+                    null
+                } else {
+                    AgentAssistantBlock.Thinking(
+                        thinking = block.thinking.toString(),
+                        signature = block.signature.toString().takeIf { it.isNotEmpty() },
+                    )
+                }
                 "redacted_thinking" -> AgentAssistantBlock.Thinking(
                     thinking = "",
                     signature = block.redactedData,
