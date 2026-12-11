@@ -1,0 +1,60 @@
+name: Eta X Build
+
+# 只产出 Eta X（applicationId io.github.mangi.eta.x）的 Release APK：
+# 本工作流不接触任何签名私钥，产物为未签名包，由维护者在设备侧用 apksigner 签名后安装。
+# 上游的 lint/单元测试与发版流程仍由 android-release.yml 负责。
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eta-x-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 构建 Eta X APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: 配置构建环境
+        uses: ./.github/actions/setup-build
+
+      - name: 构建 Release APK
+        run: >-
+          ./gradlew --no-daemon --no-configuration-cache --stacktrace
+          -Peta.buildMetadata=${GITHUB_SHA::7}
+          :app:assembleRelease
+
+      - name: 收集产物
+        id: apk
+        run: |
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if [[ ${#apks[@]} -ne 1 ]]; then
+            echo "::error::Release APK 数量异常（${#apks[@]}）。"
+            ls -R app/build/outputs/apk || true
+            exit 1
+          fi
+          echo "apk_path=${apks[0]}" >> "$GITHUB_OUTPUT"
+          ls -la "${apks[0]}"
+
+      - name: 上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: eta-x-release
+          path: ${{ steps.apk.outputs.apk_path }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

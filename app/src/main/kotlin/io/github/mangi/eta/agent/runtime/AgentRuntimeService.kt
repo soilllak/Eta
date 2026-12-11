@@ -987,7 +987,12 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     }
 
     private fun ensureOverlayVisible() {
-        overlayHost.showAmbient()
+        // 顶部状态默认交给系统实时通知（HyperOS 超级岛 / Android 16 Live Update）呈现：
+        // 通知由 SystemUI 合成，不占用应用自身的绘制预算，也不会盖住状态栏下方的控件。
+        // 仅在通知被系统或用户关闭时才退回全屏氛围光，避免用户完全看不到进度。
+        if (!AgentExecutionService.notificationsAvailable(this)) overlayHost.showAmbient()
+        // 虚拟屏小窗与通知互不替代：后台虚拟屏在跑就把画面浮在主屏上，随时可看、可接管。
+        overlayHost.showMiniWindow()
     }
 
     private fun syncActiveRunOverlayVisibility(run: RuntimeRunRegistry.Run?) {
@@ -1100,9 +1105,8 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         val archive = handoff
             ?.takeIf { it.source != AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
             ?.let { item -> AgentExternalArchivePayload.from(item.payload)?.conversationKey?.let { item.source to it } }
-        val guiOverlayActive = overlayHost.isCapsuleVisible ||
-            (owner != null && !owner.session.isTerminal) ||
-            overlayHost.virtualDisplayActive
+        // 顶部视觉位只留给系统实时通知：不再因为 GUI 控制中或虚拟屏激活就退回浮窗，
+        // 否则同一个任务会出现「小窗 + 通知」双重状态，用户既看不清也点不准。
         AgentExecutionService.updateRunStatus(
             this,
             if (allActiveRunsSilent) null else status,
@@ -1111,7 +1115,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             archivedSource = archive?.first.orEmpty(),
             archivedKey = archive?.second.orEmpty(),
             startedAtEpochMs = targetRun?.startedAtEpochMs ?: 0L,
-            suppressLiveUpdate = guiOverlayActive || allActiveRunsSilent,
+            suppressLiveUpdate = allActiveRunsSilent,
         )
     }
 
@@ -1146,8 +1150,21 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         }
     }
 
-    private fun openEtaFromResult(run: RuntimeRunRegistry.Run?) {
-        val handoff = run?.request?.handoff
+    /**
+     * 通知里的「查看」：虚拟屏在跑时把画面交接到物理主屏全屏，让用户直接接手；
+     * 否则把 Eta 前台带到当前会话，不放走任何一次查看请求。
+     */
+    private fun revealRunningTask() {
+        if (overlayHost.virtualDisplayActive) {
+            thread(name = "eta-vd-notification-view", isDaemon = true) {
+                VirtualDisplayController.handoffToMainDisplay(this)
+            }
+            return
+        }
+        openEtaFromResult(displayedRun, dismiss = false)
+    }
+
+    private fun openEtaFromResult(run: RuntimeRunRegistry.Run?, dismiss: Boolean = true) {        val handoff = run?.request?.handoff
         val conversationId = handoff
             ?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
             ?.let { AgentUiHandoffPayload.from(it.payload).conversationId }
@@ -1183,7 +1200,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             AndroidAgentLogger.warn("Agent runtime result open failed: type=${launched.exceptionOrNull()?.safeLogType()}")
             return
         }
-        dismissResult(run)
+        if (dismiss) dismissResult(run)
     }
 
     private fun dismissResult(run: RuntimeRunRegistry.Run?) {
@@ -1268,6 +1285,29 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         internal fun onEtaUiVisibilityChanged() {
             val instance = activeInstance ?: return
             instance.mainHandler.post { instance.handleEtaUiVisibilityChanged() }
+        }
+
+        /**
+         * 实时通知（HyperOS 超级岛）上的按钮直接投递给运行中的会话：
+         * 通知动作走广播，不额外 startService，避免后台启动限制把暂停／查看吞掉。
+         */
+        internal fun dispatchNotificationAction(action: String, supplement: String? = null) {
+            val instance = activeInstance ?: return
+            instance.mainHandler.post {
+                when (action) {
+                    AgentExecutionService.ACTION_PAUSE_RUN ->
+                        instance.requestPause(instance.displayedRun?.runId)
+                    AgentExecutionService.ACTION_RESUME_RUN -> instance.requestResume()
+                    AgentExecutionService.ACTION_VIEW_RUN -> instance.revealRunningTask()
+                    AgentExecutionService.ACTION_STOP_RUN -> instance.requestStop(instance.displayedRun?.runId)
+                    AgentNotificationActionReceiver.ACTION_SUPPLEMENT -> {
+                        val text = supplement?.trim().orEmpty()
+                        if (text.isNotEmpty()) {
+                            instance.requestSupplement(instance.displayedRun?.runId, text)
+                        }
+                    }
+                }
+            }
         }
 
         private const val ACTION_KEEP_ALIVE = "io.github.mangi.eta.agent.runtime.KEEP_ALIVE"

@@ -158,6 +158,10 @@
             android:name=".agent.runtime.AgentRuntimeService"
             android:exported="false" />
 
+        <receiver
+            android:name=".agent.runtime.AgentNotificationActionReceiver"
+            android:exported="false" />
+
         <service
             android:name=".agent.runtime.AgentExecutionService"
             android:exported="false"
